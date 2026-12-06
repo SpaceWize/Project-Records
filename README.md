@@ -28,6 +28,20 @@ npm run dist       # build the Windows installer into dist/
 | `app/js/auth.js` | First-run setup, sign in, reset |
 | `resources/AGENTS.md` | Guide for AI agents, copied into the data folder on every start |
 
+## AI helpers and the `records` command
+
+`cli/records.js` is a command-line tool for AI helpers (such as Grok Bot with
+"Execution on this computer" on) and scripts. On every start the app writes a
+launcher, `records.cmd`, into the data folder, so no Node install is needed:
+
+```
+"%USERPROFILE%\ProjectRecords\records.cmd" help
+```
+
+It shares `core/store.js` with the app: every change takes a lock, keeps a backup,
+bumps a revision number and is written to `changes.log`. Settings has a page with
+a ready-made message to give the helper, and shows its recent changes.
+
 ## Data
 
 Everything is stored in `ProjectRecords` in the user's home folder

@@ -72,7 +72,8 @@
       version: 1, purposes: ['all'], layout: 'classic', style: 'vanilla',
       colors: Object.assign({}, VANILLA.light),
       sections: { tasks: true, notes: true, links: true, fields: true, files: true },
-      sort: 'date-desc', tutorialDone: false
+      sort: 'date-desc', tutorialDone: false,
+      todos: [], todoOpen: false
     };
   }
 
@@ -86,6 +87,13 @@
     Object.keys(s.sections).forEach(function (k) { if (raw.sections && typeof raw.sections[k] === 'boolean') s.sections[k] = raw.sections[k]; });
     if (typeof raw.sort === 'string') s.sort = raw.sort;
     s.tutorialDone = !!raw.tutorialDone;
+    // The to-do drawer: its items and whether it is open.
+    s.todoOpen = !!raw.todoOpen;
+    s.todos = (Array.isArray(raw.todos) ? raw.todos : []).map(function (t) {
+      if (typeof t === 'string') t = { text: t };
+      if (!t || !t.text) return null;
+      return { id: String(t.id || PR.uid('d')), text: String(t.text), done: !!t.done };
+    }).filter(Boolean);
     // The look to return to when the Vanilla button is switched off.
     const b = raw.beforeVanilla;
     s.beforeVanilla = null;

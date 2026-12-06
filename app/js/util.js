@@ -149,49 +149,8 @@ window.PR = window.PR || {};
   function str(v) { return v == null ? '' : String(v); }
   function list(v) { return Array.isArray(v) ? v : []; }
 
-  function normalizeStep(raw, prefix) {
-    if (typeof raw === 'string') raw = { text: raw };
-    if (!raw || typeof raw !== 'object') return null;
-    return { id: str(raw.id) || PR.uid(prefix), text: str(raw.text), done: !!raw.done };
-  }
-
-  PR.normalizeProject = function (raw) {
-    raw = raw && typeof raw === 'object' ? raw : {};
-    const now = new Date().toISOString();
-    const tasks = list(raw.tasks).map(function (t) {
-      const step = normalizeStep(t, 't');
-      if (!step) return null;
-      step.subtasks = list(t && t.subtasks).map(function (s) { return normalizeStep(s, 's'); })
-        .filter(function (s) { return s && s.text; });
-      return step.text || step.subtasks.length ? step : null;
-    }).filter(Boolean);
-
-    return {
-      id: str(raw.id).replace(/[^A-Za-z0-9_-]/g, '') || PR.uid('p'),
-      name: str(raw.name) || 'Untitled project',
-      description: str(raw.description),
-      priority: ['High', 'Medium', 'Low'].indexOf(raw.priority) >= 0 ? raw.priority : 'Medium',
-      deadline: PR.parseDay(raw.deadline) ? raw.deadline : '',
-      status: raw.status === 'archived' ? 'archived' : 'active',
-      createdAt: str(raw.createdAt) || now,
-      updatedAt: str(raw.updatedAt) || now,
-      tasks: tasks,
-      notes: str(raw.notes),
-      links: list(raw.links).map(function (l) {
-        if (typeof l === 'string') l = { url: l };
-        if (!l || !l.url) return null;
-        return { id: str(l.id) || PR.uid('l'), label: str(l.label), url: str(l.url) };
-      }).filter(Boolean),
-      fields: list(raw.fields).map(function (f) {
-        if (!f || !f.name) return null;
-        return { id: str(f.id) || PR.uid('f'), name: str(f.name), value: str(f.value) };
-      }).filter(Boolean),
-      files: list(raw.files).map(function (f) {
-        if (!f || !f.file) return null;
-        return { id: str(f.id) || PR.uid('a'), name: str(f.name) || str(f.file), file: str(f.file), size: +f.size || 0, addedAt: str(f.addedAt) || now };
-      }).filter(Boolean)
-    };
-  };
+  // PR.normalizeProject and PR.normalizeTodos live in shape.js, which the
+  // desktop side and the command-line tool share.
 
   // Projects from the original website version (ticks stored by position).
   PR.fromLegacy = function (p) {

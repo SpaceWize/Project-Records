@@ -22,6 +22,7 @@
   function screen(narrow, kids) {
     const root = document.getElementById('root');
     root.className = 'screen';
+    document.body.classList.remove('todo-open');
     root.replaceChildren(h('div', { class: 'panel' + (narrow ? ' narrow' : '') }, kids));
     const first = root.querySelector('[data-first]');
     if (first) first.focus();

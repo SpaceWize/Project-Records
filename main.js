@@ -12,8 +12,12 @@ const os = require('os');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 
+// Reading and writing the data folder is shared with the `records` command-line tool.
+const core = require('./core/store.js');
+
 // Everything the app stores lives in this one plain folder.
-const DATA_DIR = process.env.PR_DATA_DIR || path.join(os.homedir(), 'ProjectRecords');
+const DATA_DIR = core.dataDir();
+const BACKUP_EVERY_MS = 10 * 60 * 1000;
 const USER_RE = /^[A-Za-z0-9_-]{2,24}$/;
 const CODE_RE = /^\d{4}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -24,20 +28,14 @@ let win = null;
 let currentUser = null;
 let watcher = null;
 let watchTimer = null;
-let lastWritten = '';
+let lastWritten = '';          // the projects file as we last wrote or read it
+let lastSettingsWritten = '';  // same for the settings file
+let knownRevision = 0;         // revision of the projects the page is showing
+let lastBackup = 0;
 
 // ---------- small file helpers ----------
-function readJson(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; }
-}
-function writeJson(file, data) {
-  const text = JSON.stringify(data, null, 2);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, text, 'utf8');
-  fs.renameSync(tmp, file); // swap in one step so a reader never sees half a file
-  return text;
-}
+const readJson = core.readJson;
+const writeJson = core.writeJson;
 const accountsFile = () => path.join(DATA_DIR, 'accounts.json');
 const sessionFile = () => path.join(DATA_DIR, 'session.json');
 const userDir = (u) => path.join(DATA_DIR, 'users', u);
@@ -92,20 +90,34 @@ function startWatching() {
   stopWatching();
   const user = currentUser;
   try {
+    const send = (channel, payload) => {
+      if (win && !win.isDestroyed() && currentUser === user) win.webContents.send(channel, payload);
+    };
+    const checkProjects = () => {
+      let text;
+      try { text = fs.readFileSync(projectsFile(user), 'utf8'); } catch (e) { return; }
+      if (text === lastWritten) return; // our own save
+      let data;
+      try { data = JSON.parse(text); } catch (e) { return; } // mid-write, wait for the next event
+      const list = Array.isArray(data) ? data : data && data.projects;
+      if (!Array.isArray(list)) return;
+      lastWritten = text;
+      knownRevision = Number.isInteger(data.revision) ? data.revision : 0;
+      send('projects:changed', list);
+    };
+    const checkSettings = () => {
+      let text;
+      try { text = fs.readFileSync(settingsFile(user), 'utf8'); } catch (e) { return; }
+      if (text === lastSettingsWritten) return;
+      let data;
+      try { data = JSON.parse(text); } catch (e) { return; }
+      lastSettingsWritten = text;
+      send('settings:changed', data);
+    };
     watcher = fs.watch(userDir(user), (_event, filename) => {
-      if (filename !== 'projects.json') return;
+      if (filename !== 'projects.json' && filename !== 'settings.json') return;
       clearTimeout(watchTimer);
-      watchTimer = setTimeout(() => {
-        let text;
-        try { text = fs.readFileSync(projectsFile(user), 'utf8'); } catch (e) { return; }
-        if (text === lastWritten) return; // our own save
-        let data;
-        try { data = JSON.parse(text); } catch (e) { return; } // mid-write, wait for the next event
-        const list = Array.isArray(data) ? data : data && data.projects;
-        if (!Array.isArray(list)) return;
-        lastWritten = text;
-        if (win && !win.isDestroyed() && currentUser === user) win.webContents.send('projects:changed', list);
-      }, 250);
+      watchTimer = setTimeout(() => { checkProjects(); checkSettings(); }, 250);
     });
   } catch (e) { watcher = null; }
 }
@@ -200,26 +212,53 @@ ipcMain.handle('accounts:reset', (_e, d) => {
 ipcMain.handle('session:get', () => sessionInfo());
 
 // ---------- projects and settings ----------
-ipcMain.handle('projects:load', () => {
-  if (!currentUser) return [];
-  const data = readJson(projectsFile(currentUser), null);
-  const list = Array.isArray(data) ? data : data && data.projects;
-  return Array.isArray(list) ? list : [];
-});
+function readProjectsNow() {
+  try { lastWritten = fs.readFileSync(projectsFile(currentUser), 'utf8'); } catch (e) { lastWritten = ''; }
+  const loaded = core.loadProjects(currentUser);
+  knownRevision = loaded.revision;
+  return loaded.projects;
+}
+
+ipcMain.handle('projects:load', () => (currentUser ? readProjectsNow() : []));
 
 ipcMain.handle('projects:save', (_e, projects) => {
   if (!currentUser || !Array.isArray(projects)) return { ok: false };
-  lastWritten = writeJson(projectsFile(currentUser), {
-    version: 2, updatedAt: new Date().toISOString(), projects
-  });
-  return { ok: true };
+  try {
+    const due = Date.now() - lastBackup > BACKUP_EVERY_MS;
+    const saved = core.saveProjects(currentUser, projects, { expectedRevision: knownRevision, backup: due });
+    if (due) lastBackup = Date.now();
+    lastWritten = saved.text;
+    knownRevision = saved.revision;
+    return { ok: true };
+  } catch (e) {
+    if (e.code === 'conflict') {
+      // Something else (the command-line tool, an AI helper) saved first.
+      // Show what is on disk instead of overwriting it.
+      const list = readProjectsNow();
+      if (win && !win.isDestroyed()) win.webContents.send('projects:changed', list);
+      return { ok: false, conflict: true };
+    }
+    return { ok: false, error: e.message };
+  }
 });
 
 ipcMain.handle('settings:save', (_e, settings) => {
   if (!currentUser || !settings || typeof settings !== 'object') return { ok: false };
-  writeJson(settingsFile(currentUser), settings);
-  return { ok: true };
+  try {
+    lastSettingsWritten = core.withLock(currentUser, () => writeJson(settingsFile(currentUser), settings));
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 });
+
+// ---------- AI helpers ----------
+ipcMain.handle('agent:info', () => ({
+  command: path.join(DATA_DIR, 'records.cmd'),
+  guide: path.join(DATA_DIR, 'AGENTS.md')
+}));
+
+ipcMain.handle('log:read', (_e, limit) => (currentUser ? core.readLog(currentUser, Math.min(100, limit || 15)) : []));
 
 // ---------- attachments ----------
 function projectFilesDir(projectId) {
@@ -304,11 +343,29 @@ ipcMain.handle('link:open', (_e, url) => {
 });
 
 // ---------- window ----------
-function installAgentGuide() {
+// Put the `records` command and the guide for AI helpers in the data folder, so
+// their location never changes even when the app itself is updated or moved.
+function installAgentTools() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.copyFileSync(path.join(__dirname, 'resources', 'AGENTS.md'), path.join(DATA_DIR, 'AGENTS.md'));
-  } catch (e) { /* the guide is a convenience, never block startup on it */ }
+    // The command-line tool is this same program run as plain Node, so nothing extra needs installing.
+    const script = app.isPackaged
+      ? path.join(process.resourcesPath, 'app.asar.unpacked', 'cli', 'records.js')
+      : path.join(__dirname, 'cli', 'records.js');
+    const launcher = path.join(DATA_DIR, 'records.cmd');
+    fs.writeFileSync(launcher, [
+      '@echo off',
+      'setlocal',
+      'set ELECTRON_RUN_AS_NODE=1',
+      'set "PR_DATA_DIR=%~dp0."',
+      '"' + process.execPath + '" "' + script + '" %*',
+      ''
+    ].join('\r\n'), 'utf8');
+    const guide = fs.readFileSync(path.join(__dirname, 'resources', 'AGENTS.md'), 'utf8')
+      .split('{{COMMAND}}').join(launcher)
+      .split('{{DATA}}').join(DATA_DIR);
+    fs.writeFileSync(path.join(DATA_DIR, 'AGENTS.md'), guide, 'utf8');
+  } catch (e) { /* these are a convenience, never block startup on them */ }
 }
 
 function createWindow() {
@@ -352,7 +409,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
-    installAgentGuide();
+    installAgentTools();
     const saved = readJson(sessionFile(), null);
     const key = saved && findUser(loadAccounts(), saved.user);
     if (key) startSession(key);

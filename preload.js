@@ -7,7 +7,8 @@ const CHANNELS = new Set([
   'accounts:list', 'accounts:create', 'accounts:login', 'accounts:logout', 'accounts:reset',
   'session:get', 'projects:load', 'projects:save', 'settings:save',
   'files:add', 'files:open', 'files:remove', 'files:removeProject',
-  'backup:export', 'backup:import', 'data:openFolder', 'link:open'
+  'backup:export', 'backup:import', 'data:openFolder', 'link:open',
+  'agent:info', 'log:read'
 ]);
 
 contextBridge.exposeInMainWorld('prNative', {
@@ -17,5 +18,8 @@ contextBridge.exposeInMainWorld('prNative', {
   },
   onProjectsChanged(callback) {
     ipcRenderer.on('projects:changed', (_event, projects) => callback(projects));
+  },
+  onSettingsChanged(callback) {
+    ipcRenderer.on('settings:changed', (_event, settings) => callback(settings));
   }
 });

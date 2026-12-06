@@ -34,7 +34,8 @@
   // ---------- saving ----------
   PR.commit = function () {
     PR.api.saveProjects(S.projects).then(function (r) {
-      if (r && r.ok === false) PR.toast('Could not save. Your last change may be lost.');
+      if (r && r.conflict) PR.toast('Something else changed your projects at the same moment, so your last change was not saved. Please redo it.');
+      else if (r && r.ok === false) PR.toast('Could not save. Your last change may be lost.');
     }, function () { PR.toast('Could not save. Your last change may be lost.'); });
     PR.renderProjects();
   };
@@ -44,7 +45,8 @@
   // ---------- which projects to show ----------
   function visible() {
     const q = S.search.trim().toLowerCase();
-    let list = S.projects.filter(function (p) { return (p.status === 'archived') === (S.view === 'records'); });
+    const wanted = S.view === 'records' ? 'archived' : 'active'; // trashed projects show only in Settings
+    let list = S.projects.filter(function (p) { return p.status === wanted; });
     if (S.priority !== 'all') list = list.filter(function (p) { return p.priority === S.priority; });
     if (q) {
       list = list.filter(function (p) {
@@ -74,7 +76,7 @@
   function renderVanillaShell() {
     const root = document.getElementById('root');
     root.className = 'app vanilla-shell';
-    root.replaceChildren(h('div', { id: 'vanilla-head' }), h('main', { id: 'projects' }), h('div', { id: 'vanilla-foot' }));
+    root.replaceChildren(h('div', { id: 'vanilla-head' }), h('main', { id: 'projects' }), h('div', { id: 'vanilla-foot' }), PR.todoDrawer());
     PR.renderProjects();
   }
 
@@ -167,7 +169,8 @@
           }, l[1].replace('Minimalist list', 'List').replace('Records boxes', 'Boxes'));
         }))),
       h('div', { id: 'focus-banner' }),
-      h('main', { id: 'projects' }));
+      h('main', { id: 'projects' }),
+      PR.todoDrawer());
     PR.renderProjects();
   };
 
@@ -187,13 +190,14 @@
         onclick: function () { S.view = view; PR.renderProjects(); }
       }, label);
     };
-    box.replaceChildren(tab('active', 'Active (' + (S.projects.length - archived) + ')'), tab('records', 'Records (' + archived + ')'));
+    const active = S.projects.filter(function (p) { return p.status === 'active'; }).length;
+    box.replaceChildren(tab('active', 'Active (' + active + ')'), tab('records', 'Records (' + archived + ')'));
   }
 
   function renderBanner() {
     const box = document.getElementById('focus-banner');
     const p = S.focusId && find(S.focusId);
-    if (!p || p.status === 'archived') S.focusId = null;
+    if (!p || p.status !== 'active') S.focusId = null;
     if (!box) return;
     if (!S.focusId) { box.replaceChildren(); return; }
     box.replaceChildren(h('div', { class: 'banner' },
@@ -365,12 +369,13 @@
         h('button', { class: v ? 'btn v-green' : 'btn small', type: 'button', onclick: function () { p.status = 'active'; touch(p); PR.commit(); PR.toast('Back on your active board.'); } }, 'Unfreeze'),
         h('button', {
           class: v ? 'btn v-red' : 'btn small danger', type: 'button',
-          onclick: async function () {
-            const yes = await PR.confirm({ title: 'Delete this project?', message: '"' + p.name + '" and its attached files will be permanently deleted. This cannot be undone.', ok: 'Delete forever', danger: true });
-            if (!yes) return;
-            S.projects = S.projects.filter(function (x) { return x !== p; });
-            PR.api.removeProjectFiles(p.id);
+          onclick: function () {
+            // Deleting is a move to the trash; emptying the trash (in Settings) is the permanent step.
+            p.status = 'trashed';
+            p.trashedAt = new Date().toISOString();
+            touch(p);
             PR.commit();
+            PR.toast('Moved to trash. You can restore it from Settings.');
           }
         }, 'Delete'));
     }
@@ -462,7 +467,7 @@
   let detail = null;
   function renderDetail() {
     const p = S.detailId && find(S.detailId);
-    if (!p) {
+    if (!p || p.status === 'trashed') {
       S.detailId = null;
       if (detail) { const d = detail; detail = null; d.close(); }
       return;

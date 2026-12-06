@@ -30,7 +30,10 @@
       importBackup: function () { return call('backup:import'); },
       openDataFolder: function () { return call('data:openFolder'); },
       openExternal: function (url) { return call('link:open', url); },
-      onProjectsChanged: function (cb) { native.onProjectsChanged(cb); }
+      onProjectsChanged: function (cb) { native.onProjectsChanged(cb); },
+      onSettingsChanged: function (cb) { native.onSettingsChanged(cb); },
+      agentInfo: function () { return call('agent:info'); },
+      readLog: function (limit) { return call('log:read', limit); }
     };
     return;
   }
@@ -148,6 +151,9 @@
       if (/^(https?:|mailto:)/i.test(url)) window.open(url, '_blank', 'noopener');
       return { ok: true };
     },
-    onProjectsChanged: function () { /* nothing else edits localStorage */ }
+    onProjectsChanged: function () { /* nothing else edits localStorage */ },
+    onSettingsChanged: function () { /* same */ },
+    agentInfo: async function () { return null; },
+    readLog: async function () { return []; }
   };
 })(window.PR);

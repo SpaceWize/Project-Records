@@ -27,6 +27,17 @@
     PR.toast('Projects updated from the data folder.');
   });
 
+  // The to-do list was changed from outside (the command-line tool or an AI helper).
+  // Only the to-dos are taken, so the look of the app never changes on its own.
+  PR.api.onSettingsChanged(function (raw) {
+    if (!S.user || !raw || typeof raw !== 'object') return;
+    const incoming = PR.normalizeTodos(raw.todos);
+    if (JSON.stringify(incoming) === JSON.stringify(S.settings.todos)) return;
+    S.settings.todos = incoming;
+    PR.renderTodo();
+    PR.toast('To-do list updated from the data folder.');
+  });
+
   async function boot() {
     const session = await PR.api.getSession();
     if (session) return PR.enter(session, {});

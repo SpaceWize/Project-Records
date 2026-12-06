@@ -19,7 +19,14 @@
       "main.js",
       "preload.js",
       "app/**/*",
+      "core/**/*",
+      "cli/**/*",
       "resources/**/*"
+    ],
+    "asarUnpack": [
+      "cli/**",
+      "core/**",
+      "app/js/shape.js"
     ],
     "win": {
       "target": "nsis",
